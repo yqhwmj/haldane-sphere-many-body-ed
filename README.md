@@ -1,164 +1,156 @@
-# Haldane Sphere Many-Body Exact Diagonalization
+# Haldane sphere many-body exact diagonalization (v0.3.0)
 
-本项目用于研究 Haldane 球面上相互作用玻色子的多体量子体系，包含两体相互作用矩阵元计算、玻色 Fock 空间生成、多体哈
-密顿量构建、稀疏/稠密对角化及低能态分析。
+Python toolkit for contact-interacting bosons on a Haldane sphere. It computes
+two-body matrix elements in the monopole-harmonic basis, constructs the finite
+many-body Fock space and sparse Hamiltonian, and calculates low-energy
+eigenpairs. Both integer and half-integer nonnegative monopole charges are
+supported. This distribution is the general ED toolkit, not a paper-specific
+analysis or figure-reproduction package.
 
-## Project status
+## Model and conventions / 模型与量纲
 
-当前版本 `v0.2.1`。相比 `v0.1.0` 的初始归档状态，本版本完成了三项基础设施改进：
+- `q >= 0` is the monopole charge; `2*q` is an integer. Single-particle
+  shells have `l=q,q+1,...,l_max` and `m=-l,...,l`.
+- Energies are measured in the first Landau-level gap
+  `Delta_q = hbar^2*(q+1)/(mass*R^2)`. The one-body energy is
+  `epsilon_l/Delta_q = [l(l+1)-q^2]/[2(q+1)]`.
+- `--ecut` (or `--energy-cutoff`) is a **total many-body kinetic
+  excitation-energy cutoff**, in units of `Delta_q`:
+  `sum(n_lm*(epsilon_l-epsilon_q))/Delta_q <= Ecut`. The unshifted kinetic
+  energy, including the LLL zero-point contribution, is used in the Hamiltonian.
+- `--restrict-lz` defaults to the smallest allowed absolute M (0 or +1/2).
+  `--target-lz M` selects a specific sector automatically. Without either flag,
+  the Fock space contains all M values. Here `M = L_z/hbar`.
+- Matrix elements stored in the pickle already include the calculator input
+  `k_2D`. The many-body interaction uses the standard factor 1/2 for ordered
+  orbital pairs. The external scan multiplier `s` is applied **once**:
+  `H(s)=H0+s*Hint_file`, with effective coupling `k_eff=s*k_2D(file)`.
+  With unit-normalized angular orbitals, `k_eff=lambda/(R^2*Delta_q)`.
+  If using `bar_lambda=lambda/(4*pi*R^2*Delta_q)` and a unit-coupling matrix
+  file, pass `s=4*pi*bar_lambda`, not `bar_lambda`.
 
-- **路径可移植**：所有路径基于 `Path(__file__)` 推导为项目相对路径，不再依赖特定的工作目录或操作系统。
-- **中间数据传递统一**：新增 `src/runio.py`，用 run 目录 + 元数据文件替代此前人工对齐的文件名约定。
-- **运行参数可配置**：矩阵元计算参数改为终端交互式输入或命令行传入，不再写死在源码中。
+完整 SU(2) 多重态在单粒子截断及上述能量截断下得到保留，因此最小绝对值的
+M 扇区包含每个总角动量多重态的一个磁量子数分量。固定 M 的态数与简并度不等于
+全空间的态数与简并度。ED 对所选有限态空间严格对角化；它不能证明有限截断已经
+收敛至无截断体系。
 
-物理计算部分未作改动，默认参数下结果与 `v0.1.0` 一致。已知的遗留问题仍记录在 `KNOWN_ISSUES.md`。
+## Installation
 
-## Workflow
-
-1. `src/matrix_element_calculator.py`：计算磁单极谐函数的两体相互作用矩阵元，并按参数自动归档为一个 run。
-2. `src/many_body_hamiltonian.py`：交互式选择 run，读取矩阵元与参数，生成玻色 Fock 基，构建和对角化多体哈密顿量，
-   并输出能谱、占有数与分析结果。
-
-```text
-physical parameters (interactive prompt or CLI flags)
- ↓
-matrix_element_calculator.py
- ↓
-data/runs/<params>__<run_id>/matrix_elements.pkl
- + matrix_elements.meta.json  (carries q, l_max, k_2D, ...)
- ↓
-many_body_hamiltonian.py  (selects a run from a menu)
- ↓
-results/q<q>_lmax<l_max>_k<k>_n<n_particles>/
-```
-
-## Repository structure
-
-```text
-.
-├── README.md
-├── requirements.txt
-├── .gitignore
-├── KNOWN_ISSUES.md
-├── src/
-│   ├── matrix_element_calculator.py
-│   ├── many_body_hamiltonian.py
-│   └── runio.py                 # shared path + run management
-├── data/
-│   └── runs/
-│       ├── manifest.json        # index of all historical runs
-│       ├── latest.json          # pointer to the most recent run
-│       └── q<q>_lmax<l>_k<k>__<run_id>/
-│           ├── matrix_elements.pkl
-│           └── matrix_elements.meta.json
-└── results/
-    └── q<q>_lmax<l>_k<k>_n<n>/
-```
-
-## Run-based data handoff
-
-两个脚本不再靠文件名约定耦合，而是通过 run 目录传递数据：
-
-- 每组参数（`q`、`l_max`、`k_2D`、`threshold`）生成唯一的 8 位 `run_id`，对应一个独立目录
-  `data/runs/<params>__<run_id>/`。不同参数的结果并存，不会互相覆盖。
-- run 目录内矩阵元使用**固定文件名** `matrix_elements.pkl`，脚本 2 无需重建文件名。
-- 参数随数据保存在 `matrix_elements.meta.json` 中，脚本 2 直接读取，不存在两端不同步的可能。
-- `manifest.json` 记录所有历史 run，`latest.json` 指向最近一次。
-
-`n_particles` 不影响矩阵元，因此**不在** `run_id` 中。同一组矩阵元可以用不同粒子数反复计算，无需重跑最耗时的
-矩阵元步骤。
-
-## Environment
-
-- Python 3
-- NumPy
-- SciPy
-- SymPy
-
-Install dependencies:
+Python 3.10+ is recommended. From this directory:
 
 ```bash
 python -m pip install -r requirements.txt
+python -m unittest discover -s tests -v
 ```
 
-> 注意：矩阵元求导部分在 SymPy ≥ 1.13 下会因求导阶数为浮点而报错。建议在 `requirements.txt` 中将 SymPy 限制为
-> `sympy>=1.12,<1.13`，或确保求导阶数已转为整数。
+The supplied tests use only small systems and generate their own matrix files
+in a temporary directory.
 
-## Usage
+## Quick start
 
-### 1. 计算矩阵元
-
-交互式设置参数（推荐）：
+### Step 1: generate matrix elements
 
 ```bash
-python src/matrix_element_calculator.py
+python src/matrix_element_calculator.py -q 1 -l 2 -k 1 -t 1e-10 -w 2 -y
 ```
 
-终端会依次提示 `q`、`l_max`、`k_2D`、`threshold`、`chunk_size`、`num_workers`，直接回车使用默认值。半整数可写作
-`3/2` 或 `1.5`。
+Files are written under `data/runs/` with a run ID, parameters and manifest.
+Paths are relative to the project, not the current working directory.
+The matrix calculator groups ordered orbital pairs by their combined magnetic
+quantum number, streams allowed four-tuples and bounds outstanding parallel
+tasks. It also accepts `--max-in-flight`.
 
-命令行直接指定：
+### Step 2: check the Fock dimension before constructing H
 
 ```bash
-python src/matrix_element_calculator.py -q 5/2 -l 5/2 -w 8
-python src/matrix_element_calculator.py -y          # 跳过交互，全部使用默认值
+python src/ed_solver.py --n 2 --ecut 2 --restrict-lz --dry-run
 ```
 
-### 2. 构建并分析哈密顿量
+The default input is the latest matrix run. Use `--run-id ID` or
+`--matrix-path PATH` to choose another trusted matrix file.
+
+### Step 3: run ED or a coupling scan
 
 ```bash
-python src/many_body_hamiltonian.py
+python src/ed_solver.py --n 2 --ecut 2 --restrict-lz --values 0.1,0.5,1 --k 4 --workers 2 --angular-momentum
 ```
 
-终端先询问粒子数（单个值如 `4`，或逗号分隔的批量值如 `3,4,5`），随后列出所有可用 run 供选择：
+The program builds the baseline Hamiltonian pieces once and reuses them at
+all requested coupling multipliers. The result directory contains:
 
-```
-可用的矩阵元数据：
-  [0] q=  3_2  l_max=1.5  k=1  态数=  1234  2026-09-05T21:30:00  a3f9c2b1
-  [1] q=  5_2  l_max=2.5  k=1  态数=  2871  2026-09-05T22:15:00  7d1e44aa  ← 最近
-  直接回车 = 使用最近一次（7d1e44aa）
-```
+- `run.json`: complete scan configuration and input/cache identities.
+- `scan.csv`: energy, energy per particle, gap within the returned spectrum,
+  near-degenerate eigenpair count, basis dimension and numerical residual.
+- `basis.npz`: common Fock basis, ordered orbitals and basis fingerprint.
+- `eigenpairs_0000.npz`, etc.: eigenvalues, column eigenvectors, residuals,
+  basis ID, input hash and coupling. Use `--no-vectors` to skip basis/vector
+  output, retaining the CSV.
+- With `--angular-momentum`: L²/hbar², its standard deviation, inferred L
+  (NaN if it is not definite), and Lz/hbar for the first returned state.
 
-也可跳过交互：
+The cache under `results/ed/matrix_cache/` is keyed by the matrix file's
+SHA-256, Fock basis and orbital ordering, truncations, construction tolerance,
+chunk size and solver version. Cached sparse files are checked for their
+checksums, shape and Hermiticity before use. `--no-cache` bypasses disk cache;
+`--rebuild-cache` rebuilds the matching cache. The baseline matrix is still
+reused in memory during a scan. The `--drop-tol` applies to the stored
+interaction before multiplying by s. Do not change input matrix files while
+a calculation is running.
+
+The original single-calculation interface remains available:
 
 ```bash
-python src/many_body_hamiltonian.py -n 5              # 指定粒子数
-python src/many_body_hamiltonian.py a3f9c2b1 -n 5     # 指定 run 与粒子数
-python src/many_body_hamiltonian.py --batch 3,4,5,6   # 批量扫粒子数
+python src/many_body_hamiltonian.py RUN_ID -n 2 --energy-cutoff 2 --restrict-lz --workers 2 --scale 1
 ```
 
-输出目录由输入参数自动命名（如 `results/q3_2_lmax1.5_k1_n4/`），不同配置的结果不会互相覆盖。
+It reads the run manifest and saves the legacy-style Hamiltonian and eigenpair
+files. Prefer `ed_solver.py` for repeated coupling scans and reproducible
+numerical residuals.
 
-> 交互式输入需要真正的终端。在 VS Code 中请使用集成终端，或设置 `"code-runner.runInTerminal": true`。
+### Step 4: optional matrix-element batch
 
-Generated `.pkl`, `.npz` 和 result files are excluded from Git by default because they may be
-machine-specific or large.
+```bash
+python src/batch_matrix_elements.py --range 1 1 2 --range 3/2 3/2 5/2 --workers 2 --dry-run
+python src/batch_matrix_elements.py --range 1 1 2 --workers 2
+```
 
-## Main methods
+`--range Q START STOP` is inclusive with shell step one and repeatable.
+`--k-2d`, `--threshold`, `--chunk-size` and `--workers` configure the jobs.
+Default jobs are deliberately small. Completed tasks are skipped only when
+the physical parameters and recorded matrix file match; use `--force` to
+recalculate. The batch is sequential across runs and parallel within each run.
+Do not launch multiple independent writers against the same manifest/status.
 
-- monopole-harmonic state indexing;
-- analytical and numerical evaluation of interaction matrix elements;
-- bosonic occupation-number basis generation;
-- sparse many-body Hamiltonian assembly;
-- dense or sparse eigensolver selection;
-- ground-state degeneracy, energy-gap, orbital-occupation and dominant-Fock-state analysis;
-- multiprocessing for matrix-element and Hamiltonian construction;
-- project-relative path resolution and run-based intermediate data management.
+## Python modules
 
-## Roadmap
+| File | Role |
+| --- | --- |
+| matrix_element_calculator.py | Monopole orbitals, contact-interaction integrals and matrix-file generation |
+| many_body_hamiltonian.py | Bosonic Fock basis, two truncations, sparse Hamiltonian construction, legacy ED |
+| runio.py | Run paths, metadata, atomic file replacement and manifest lookup |
+| batch_matrix_elements.py | Parameter-grid matrix generation and resume |
+| ed_solver.py | Generic sparse/dense low-eigenpair solver, scans, cache, residual and vector output |
+| angular_momentum.py | Sparse raising operator and total-angular-momentum diagnostics |
 
-- [x] Replace machine-specific paths with project-relative paths.
-- [x] Connect the generated matrix-element filename to the Hamiltonian input automatically.
-- [x] Move run parameters to a configuration file or command-line interface.
-- [ ] Add small reproducible examples and automated tests.
-- [ ] Pin verified dependency versions.
-- [ ] Add benchmark results and physics validation documentation.
+## Changes since v0.2.1
 
-## Citation
+- Adopt the updated streaming matrix computation and pruned Fock-space code.
+- Add kinetic-excitation and magnetic-quantum-number truncations and preserve
+  the unrestricted-basis mode.
+- Correct the historical double use of the matrix file's coupling.
+  For a unit-coupling matrix file, the correction does not alter the
+  interaction normalization used by the previous scripts.
+- Cache unscaled Hamiltonian pieces and store input/basis identities.
+- Add general angular-momentum diagnostics and eigenpair residual checks.
+- Prevent silent loss of matrix-element integration exceptions, report
+  numerical integration warnings, and add small numerical regression tests.
 
-If this repository supports a publication, citation information will be added after the
-corresponding work is publicly available.
+See **KNOWN_ISSUES.md** for limitations. Matrix pickle files from the old
+calculator use the same dictionary layout, and the legacy manifest format is
+retained. However, old many-body Hamiltonians or spectra produced with a
+nonunit file coupling must be recalculated; do not reuse old cache files.
+Only load pickle files that you trust.
 
-## License
+No manuscript, paper-specific scripts or production datasets are included.
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+License: MIT, copyright holder retained from the existing repository.

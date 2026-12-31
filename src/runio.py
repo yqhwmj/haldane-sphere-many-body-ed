@@ -1,7 +1,13 @@
-"""共享路径与 run 管理：脚本1写、脚本2读，统一中间数据传递。"""
+"""共享路径与 run 管理：矩阵元程序保存，ED 与保真度程序读取。
+
+请将本文件放入项目 src/ 目录，与 many_body_hamiltonian.py 同级。
+兼容 save_matrix_elements / load_manifest / resolve_run / choose_run_interactive。
+"""
 import hashlib
 import json
+import os
 import pickle
+import tempfile
 from datetime import datetime
 from fractions import Fraction
 from pathlib import Path
@@ -24,12 +30,8 @@ LATEST_NAME = "latest.json"                  # 最近一次 run
 # ============ 脚本1 用：生成 run 目录并保存 ============
 def _normalize_q(q):
     """把 Fraction / float / int 统一成标准字符串，避免 q 写法不同导致误判。"""
-    if isinstance(q, Fraction):
-        return f"{q.numerator}/{q.denominator}"
-    f = float(q)
-    if abs(f - round(f)) < 1e-10:
-        return str(int(round(f)))
-    fr = Fraction(f).limit_denominator(100)
+    # Keep the historic calculator convention (e.g. 1 -> "1/1").
+    fr = q if isinstance(q, Fraction) else Fraction(float(q)).limit_denominator(100)
     return f"{fr.numerator}/{fr.denominator}"
 
 
@@ -49,9 +51,27 @@ def make_run_dir(q, l_max, k_2D, threshold):
     """创建并返回本次 run 的目录（同名参数复用，不同参数并存）。"""
     q_str = _normalize_q(q).replace("/", "_")
     run_id = compute_run_id(q, l_max, k_2D, threshold)
-    run_dir = RUNS_DIR / f"q{q_str}_lmax{l_max}_k{k_2D}__{run_id}"
+    run_dir = RUNS_DIR / f"q{q_str}_lmax{float(l_max)}_k{float(k_2D)}__{run_id}"
     run_dir.mkdir(parents=True, exist_ok=True)
     return run_dir, run_id, q_str
+
+
+def atomic_write(path, writer, binary=False):
+    """Replace one complete output atomically; leave an old file intact on failure."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb" if binary else "w", **({} if binary else {"encoding": "utf-8", "newline": ""})) as handle:
+            writer(handle)
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+def atomic_json(path, value):
+    atomic_write(path, lambda handle: json.dump(value, handle, ensure_ascii=False, indent=2, allow_nan=False))
 
 
 def save_matrix_elements(q, l_max, k_2D, threshold, payload, num_states):
@@ -61,8 +81,7 @@ def save_matrix_elements(q, l_max, k_2D, threshold, payload, num_states):
     meta_path = run_dir / META_FILENAME
 
     # ① 大文件：矩阵元（目录内固定名，脚本2 不用猜）
-    with open(matrix_path, "wb") as f:
-        pickle.dump(payload, f)
+    atomic_write(matrix_path, lambda f: pickle.dump(payload, f), binary=True)
 
     # ② 小文件：参数元数据
     meta = {
@@ -70,14 +89,13 @@ def save_matrix_elements(q, l_max, k_2D, threshold, payload, num_states):
         "q": float(q),
         "q_str": q_str,
         "l_max": float(l_max),
-        "k_2D": k_2D,
+        "k_2D": float(k_2D),
         "threshold": float(threshold),
         "num_states": num_states,
         "matrix_file": MATRIX_FILENAME,
         "created": datetime.now().isoformat(timespec="seconds"),
     }
-    with open(meta_path, "w", encoding="utf-8") as f:
-        json.dump(meta, f, ensure_ascii=False, indent=2)
+    atomic_json(meta_path, meta)
 
     # ③ 更新索引
     _update_manifest(run_dir, run_id, meta)
@@ -103,10 +121,8 @@ def _update_manifest(run_dir, run_id, meta):
     runs.append(entry)
     runs.sort(key=lambda r: r["created"])
 
-    with open(manifest_path, "w", encoding="utf-8") as f:
-        json.dump(runs, f, ensure_ascii=False, indent=2)
-    with open(RUNS_DIR / LATEST_NAME, "w", encoding="utf-8") as f:
-        json.dump(entry, f, ensure_ascii=False, indent=2)
+    atomic_json(manifest_path, runs)
+    atomic_json(RUNS_DIR / LATEST_NAME, entry)
 
 
 # ============ 脚本2 用：定位 & 选择 run ============
@@ -129,14 +145,19 @@ def resolve_run(run_id=None):
     if run_id is None:
         entry = runs[-1]
     else:
-        entry = next((r for r in runs if r["run_id"].startswith(run_id)), None)
-        if entry is None:
+        matches = [r for r in runs if r["run_id"].startswith(run_id)]
+        if not matches:
             raise FileNotFoundError(
                 f"找不到 run_id={run_id}，可用：{[r['run_id'] for r in runs]}"
             )
+        if len(matches) != 1:
+            raise ValueError("Ambiguous run_id prefix; provide the complete ID")
+        entry = matches[0]
     run_dir = RUNS_DIR / entry["dir_name"]
     with open(run_dir / META_FILENAME, "r", encoding="utf-8") as f:
         meta = json.load(f)
+    if not (run_dir / meta["matrix_file"]).is_file():
+        raise FileNotFoundError(f"Missing matrix data in {run_dir}")
     return run_dir, meta
 
 

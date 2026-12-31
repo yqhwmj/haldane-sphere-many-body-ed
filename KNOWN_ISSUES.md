@@ -1,17 +1,33 @@
-# Known Issues and Planned Improvements
-本文件记录初始科研代码快照中已知的可移植性和复现限制。`v0.1.0` 保留原始代码，不在首次提交前修改这些内容；每项改进
-将在独立分支中完成并留下版本记录。
-## Current limitations
-- 部分输入或输出路径为本机固定路径；
-- 两个脚本的默认中间数据文件名和示例参数需要进一步统一；
-- 并行进程数按原计算环境设置，尚未根据本机 CPU 自动限制；
-- 运行参数目前直接写在源文件中；
-- 依赖版本尚未经过全新环境复现并固定；
-- 当前没有小规模示例数据和自动化测试；
-- 大型计算结果默认不纳入 Git 版本管理。
-## Planned version history
-- `v0.1.0`：归档原始代码与项目说明；
-- `v0.1.1`：改用跨平台的项目相对路径；
-- `v0.1.2`：统一矩阵元输出与哈密顿量输入；
-- `v0.2.0`：将参数移入配置文件或命令行接口；
-- `v0.3.0`：加入最小示例、验证脚本和自动化测试。
+# Numerical caveats and limitations
+
+- The interaction constructor still scans Fock states for each allowed
+  two-body matrix element. This remains the major time bottleneck for large
+  spaces. Parallel execution and Fock pruning help, but the present release
+  does not implement the proposed occupation-index transition algorithm.
+- The interaction dictionary, Fock states, sparse matrices and some parallel
+  task metadata are kept in RAM. Large cutoffs may require substantial memory
+  and temporary disk space. Start with `--dry-run` and convergence tests.
+- The monopole-harmonic integration uses the user's existing derivative and
+  numerical quadrature formula. Roundoff/integration warnings can occur; the
+  tests pass at small q and l but do not establish accuracy at large l.
+  Study convergence with the matrix-element threshold, drop tolerance,
+  single-particle shell cutoff and total excitation-energy cutoff.
+- A global L² expectation alone is not enough to certify a definite angular
+  momentum in a degenerate space. The angular-momentum module also evaluates
+  the standard deviation of L². It does not rotate energy-degenerate
+  eigenspaces to simultaneous L² eigenstates.
+- An energy gap reported by a partial Lanczos spectrum is the separation to
+  the first returned energy above the numerical ground-state cluster.
+  It is not a certified degeneracy count of the full Hilbert space.
+  Increase `--k` and compare sectors if appropriate.
+- The default solver is for real contact-interaction matrix elements and
+  nonnegative integer/half-integer q; negative q and complex-interaction
+  extensions are not covered.
+- Numerical validation was performed on small systems under Linux. Large
+  production ED runs and Windows multiprocessing were not re-run here.
+- Cache and run manifest files are intended for a single writer per
+  output directory. Atomic replacement protects individual files but is
+  not a multi-file transaction or a distributed lock.
+- Old matrix-element pickle files are supported when trusted and produced
+  using their recorded coupling. Old many-body matrices made with
+  `k_2D != 1` need recalculation after the scaling fix.

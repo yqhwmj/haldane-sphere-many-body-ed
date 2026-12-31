@@ -1,25 +1,20 @@
-# Python cache and compiled files
 __pycache__/
 *.py[cod]
-*$py.class
-# Virtual environments
 .venv/
 venv/
 env/
-# IDE settings
+.pytest_cache/
+*$py.class
 .idea/
 .vscode/
-# Generated numerical data
-*.pkl
-*.npz
-results/*
-!results/.gitkeep
 data/*
 !data/.gitkeep
+results/*
+!results/.gitkeep
+*.pkl
+*.npz
 tmp_blocks_*/
-# Logs and temporary files
-*.log
 *.tmp
-# Operating-system files
+*.log
 .DS_Store
 Thumbs.db
